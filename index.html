@@ -6,14 +6,14 @@
     <title>解き直しピックアップツール</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@400;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@400;700;800&family=M+PLUS+Rounded+1c:wght@700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <main class="container">
       <h1>解き直しピックアップツール</h1>
       <p class="sub">
-        La と Lb の同じ位置を拾ってできる単語ペアを辞書から検索します。
+        二種類の文字列を並列で展開し、同じ位置を拾ってできる単語ペアを辞書から検索します。
       </p>
 
       <section class="panel">
@@ -29,20 +29,20 @@
         <h2>辞書選択</h2>
         <div class="dict-grid">
           <fieldset>
-            <legend>La を検索する辞書（複数選択可）</legend>
-            <label><input type="checkbox" name="dictLa" value="kobuta" checked /> kobuta.txt</label>
-            <label><input type="checkbox" name="dictLa" value="general" checked /> general.txt</label>
-            <label><input type="checkbox" name="dictLa" value="item" checked /> item.txt</label>
-            <label><input type="checkbox" name="dictLa" value="roma" /> roma.txt</label>
-            <label><input type="checkbox" name="dictLa" value="english" /> english.txt</label>
+            <legend>文字列１を検索する辞書（複数選択可）</legend>
+            <label><input type="checkbox" name="dictLa" value="kobuta" checked /> 仔豚辞書</label>
+            <label><input type="checkbox" name="dictLa" value="general" checked /> 一般語辞書</label>
+            <label><input type="checkbox" name="dictLa" value="item" checked /> イラスト辞書</label>
+            <label><input type="checkbox" name="dictLa" value="roma" /> ローマ字辞書</label>
+            <label><input type="checkbox" name="dictLa" value="english" /> 英語辞書</label>
           </fieldset>
           <fieldset>
-            <legend>Lb を検索する辞書（複数選択可）</legend>
-            <label><input type="checkbox" name="dictLb" value="kobuta" checked /> kobuta.txt</label>
-            <label><input type="checkbox" name="dictLb" value="general" checked /> general.txt</label>
-            <label><input type="checkbox" name="dictLb" value="item" checked /> item.txt</label>
-            <label><input type="checkbox" name="dictLb" value="roma" /> roma.txt</label>
-            <label><input type="checkbox" name="dictLb" value="english" /> english.txt</label>
+            <legend>文字列２を検索する辞書（複数選択可）</legend>
+            <label><input type="checkbox" name="dictLb" value="kobuta" checked /> 仔豚辞書</label>
+            <label><input type="checkbox" name="dictLb" value="general" checked /> 一般語辞書</label>
+            <label><input type="checkbox" name="dictLb" value="item" checked /> イラスト辞書</label>
+            <label><input type="checkbox" name="dictLb" value="roma" /> ローマ字辞書</label>
+            <label><input type="checkbox" name="dictLb" value="english" /> 英語辞書</label>
           </fieldset>
         </div>
       </section>
@@ -60,16 +60,26 @@
           <label for="maxResults">最大表示件数:</label>
           <input id="maxResults" type="number" min="1" max="20000" value="5000" />
         </div>
+        <div class="row">
+          <label><input id="allowAnagram" type="checkbox" /> 文字を拾ったあとにアナグラムを許容する</label>
+        </div>
         <button id="searchButton" type="button" class="search">検索</button>
       </section>
 
       <section class="panel">
-        <h2>状態</h2>
-        <div id="status">辞書を読み込み中...</div>
-      </section>
-
-      <section class="panel">
         <h2>検索結果</h2>
+        <div class="row">
+          <button id="downloadCsv" type="button" disabled>検索結果をCSVダウンロード</button>
+        </div>
+        <div id="searchProgress" class="search-progress" aria-live="polite">
+          <div class="progress-head">
+            <span class="progress-wheel" aria-hidden="true"></span>
+            <span id="progressText">検索中...</span>
+          </div>
+          <div class="progress-bar">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </div>
         <div id="summary"></div>
         <div id="results"></div>
       </section>

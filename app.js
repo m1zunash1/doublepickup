@@ -4,18 +4,28 @@ const DICT_KEYS = ['kobuta', 'general', 'item', 'roma', 'english'];
 const PAIR_CLASS = ['pair1', 'pair2', 'pair3', 'pair4', 'pair5'];
 
 const state = {
-  pairs: [{ la: '', lb: '' }],
+  pairs: [{ la: '', lb: '', maxPick: '' }],
   ready: false,
   dictionaries: {},
+  lastResults: [],
+  searchToken: 0,
+  cache: {
+    wordList: new Map(),
+    wordSet: new Map(),
+    anagramIndex: new Map(),
+  },
 };
 
 const pairsEl = document.getElementById('pairs');
 const addPairBtn = document.getElementById('addPair');
 const pairCountLabel = document.getElementById('pairCountLabel');
-const statusEl = document.getElementById('status');
 const summaryEl = document.getElementById('summary');
 const resultsEl = document.getElementById('results');
 const searchBtn = document.getElementById('searchButton');
+const downloadCsvBtn = document.getElementById('downloadCsv');
+const searchProgressEl = document.getElementById('searchProgress');
+const progressTextEl = document.getElementById('progressText');
+const progressFillEl = document.getElementById('progressFill');
 
 function normalizeWord(s) {
   return s.normalize('NFKC').trim().toLowerCase();
@@ -71,10 +81,12 @@ function buildPairs() {
         ${state.pairs.length > 1 ? `<button type="button" class="remove-pair" data-remove-index="${i}" title="この検索窓を削除">×</button>` : ''}
       </div>
       <div class="pair-grid">
-        <label for="la${pairNo}">La${pairNo}</label>
-        <input id="la${pairNo}" type="text" placeholder="La${pairNo} を入力" value="${escapeHtml(pair.la || '')}" />
-        <label for="lb${pairNo}">Lb${pairNo}</label>
-        <input id="lb${pairNo}" type="text" placeholder="Lb${pairNo} を入力" value="${escapeHtml(pair.lb || '')}" />
+        <label for="la${pairNo}">文字列１</label>
+        <input id="la${pairNo}" type="text" placeholder="文字列１を入力" value="${escapeHtml(pair.la || '')}" />
+        <label for="lb${pairNo}">文字列２</label>
+        <input id="lb${pairNo}" type="text" placeholder="文字列２を入力" value="${escapeHtml(pair.lb || '')}" />
+        <label for="max${pairNo}">最大</label>
+        <input id="max${pairNo}" type="number" min="1" value="${escapeHtml(pair.maxPick || '')}" />
       </div>
     `;
     pairsEl.appendChild(row);
@@ -92,6 +104,7 @@ function syncPairsFromDom() {
     state.pairs[i] = {
       la: laEl ? laEl.value : '',
       lb: lbEl ? lbEl.value : '',
+      maxPick: document.getElementById(`max${pairNo}`)?.value || '',
     };
   }
 }
@@ -100,7 +113,17 @@ function selectedDictIds(sideName) {
   return Array.from(document.querySelectorAll(`input[name="${sideName}"]:checked`)).map((el) => el.value);
 }
 
+function makeCacheKey(dictIds) {
+  return [...new Set(dictIds)].sort().join('|');
+}
+
 function mergeWordList(dictIds) {
+  const key = makeCacheKey(dictIds);
+  const cached = state.cache.wordList.get(key);
+  if (cached) {
+    return cached;
+  }
+
   const out = [];
   const seen = new Set();
 
@@ -118,10 +141,17 @@ function mergeWordList(dictIds) {
     }
   }
 
+  state.cache.wordList.set(key, out);
   return out;
 }
 
 function mergeWordSet(dictIds) {
+  const key = makeCacheKey(dictIds);
+  const cached = state.cache.wordSet.get(key);
+  if (cached) {
+    return cached;
+  }
+
   const out = new Set();
 
   for (const id of dictIds) {
@@ -134,7 +164,52 @@ function mergeWordSet(dictIds) {
     }
   }
 
+  state.cache.wordSet.set(key, out);
   return out;
+}
+
+function makeSignature(chars) {
+  return [...chars].sort().join('\u0001');
+}
+
+function buildAnagramIndex(dictIds) {
+  const key = makeCacheKey(dictIds);
+  const cached = state.cache.anagramIndex.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const words = mergeWordList(dictIds);
+  const index = new Map();
+  for (const w of words) {
+    const sig = makeSignature(splitChars(w));
+    if (!index.has(sig)) {
+      index.set(sig, []);
+    }
+    index.get(sig).push(w);
+  }
+  state.cache.anagramIndex.set(key, index);
+  return index;
+}
+
+function assignPairSequenceForWord(word, charsWithPair) {
+  const buckets = new Map();
+  for (const item of charsWithPair) {
+    if (!buckets.has(item.ch)) {
+      buckets.set(item.ch, []);
+    }
+    buckets.get(item.ch).push(item.pairIndex);
+  }
+
+  const seq = [];
+  for (const ch of splitChars(word)) {
+    const bucket = buckets.get(ch);
+    if (!bucket || bucket.length === 0) {
+      return null;
+    }
+    seq.push(bucket.pop());
+  }
+  return seq;
 }
 
 function collectPairs() {
@@ -153,29 +228,40 @@ function collectPairs() {
     }
 
     if (!la || !lb) {
-      throw new Error(`La${pairNo} と Lb${pairNo} は両方入力してください。`);
+      throw new Error(`検索窓 ${pairNo} の文字列１と文字列２は両方入力してください。`);
     }
 
     const laChars = splitChars(la);
     const lbChars = splitChars(lb);
 
     if (laChars.length !== lbChars.length) {
-      throw new Error(`La${pairNo} と Lb${pairNo} の文字数を同じにしてください。`);
+      throw new Error(`検索窓 ${pairNo} の文字列１と文字列２の文字数を同じにしてください。`);
     }
 
     if (laChars.length === 0) {
-      throw new Error(`La${pairNo} と Lb${pairNo} が空です。`);
+      throw new Error(`検索窓 ${pairNo} の文字列１と文字列２が空です。`);
+    }
+
+    const maxRaw = String(state.pairs[i].maxPick || '').trim();
+    let maxPick = Number.POSITIVE_INFINITY;
+    if (maxRaw !== '') {
+      const parsed = Number(maxRaw);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        throw new Error(`検索窓 ${pairNo} の最大は 1 以上の整数で入力してください。`);
+      }
+      maxPick = parsed;
     }
 
     pairs.push({
       pairIndex: pairNo,
       laChars,
       lbChars,
+      maxPick,
     });
   }
 
   if (pairs.length === 0) {
-    throw new Error('少なくとも1つの La/Lb ペアを入力してください。');
+    throw new Error('少なくとも1つの検索窓に文字列１と文字列２を入力してください。');
   }
 
   return pairs;
@@ -189,42 +275,55 @@ function makeSlots(pairs) {
         pairIndex: pair.pairIndex,
         la: pair.laChars[i],
         lb: pair.lbChars[i],
-        used: false,
       });
     }
   }
   return slots;
 }
 
-function buildLaCount(slots) {
-  const map = new Map();
+function buildLaCharSet(slots) {
+  const set = new Set();
   for (const s of slots) {
-    map.set(s.la, (map.get(s.la) || 0) + 1);
+    set.add(s.la);
   }
-  return map;
+  return set;
 }
 
-function canBuildByCount(chars, countMap) {
-  const need = new Map();
+function canBuildByChars(chars, charSet) {
   for (const ch of chars) {
-    need.set(ch, (need.get(ch) || 0) + 1);
-  }
-  for (const [ch, n] of need) {
-    if ((countMap.get(ch) || 0) < n) {
+    if (!charSet.has(ch)) {
       return false;
     }
   }
   return true;
 }
 
-function findMatchesForWord(aWord, slots, slotsByChar, pairCount, bSet, perWordCap) {
+function yieldToUi() {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+function findMatchesForWord(aWord, slots, slotsByChar, options) {
+  const { pairCount, pairMaxMap, allowAnagram, bSet, bAnagramIndex, perWordCap, stepLimit } = options;
   const chars = splitChars(aWord);
   const usedPairs = new Map();
   const seq = [];
   const results = [];
   const seen = new Set();
+  let stepCount = 0;
+  let overflow = false;
 
   function backtrack(pos) {
+    if (overflow) {
+      return;
+    }
+    stepCount += 1;
+    if (stepCount > stepLimit) {
+      overflow = true;
+      return;
+    }
+
     if (results.length >= perWordCap) {
       return;
     }
@@ -233,17 +332,45 @@ function findMatchesForWord(aWord, slots, slotsByChar, pairCount, bSet, perWordC
       if (usedPairs.size !== pairCount) {
         return;
       }
-      const bWord = seq.map((idx) => slots[idx].lb).join('');
-      if (!bSet.has(bWord)) {
+      const aPairSeq = seq.map((idx) => slots[idx].pairIndex);
+      const selectedLbChars = seq.map((idx) => slots[idx].lb);
+
+      if (!allowAnagram) {
+        const bWord = selectedLbChars.join('');
+        if (!bSet.has(bWord)) {
+          return;
+        }
+        const key = `${bWord}|${aPairSeq.join(',')}`;
+        if (seen.has(key)) {
+          return;
+        }
+        seen.add(key);
+        results.push({ aWord, bWord, aPairSeq, bPairSeq: aPairSeq });
         return;
       }
-      const pairSeq = seq.map((idx) => slots[idx].pairIndex);
-      const key = `${bWord}|${pairSeq.join(',')}`;
-      if (seen.has(key)) {
+
+      const sig = makeSignature(selectedLbChars);
+      const candidates = bAnagramIndex.get(sig) || [];
+      if (candidates.length === 0) {
         return;
       }
-      seen.add(key);
-      results.push({ aWord, bWord, pairSeq });
+
+      const charsWithPair = seq.map((idx) => ({ ch: slots[idx].lb, pairIndex: slots[idx].pairIndex }));
+      for (const bWord of candidates) {
+        if (results.length >= perWordCap) {
+          return;
+        }
+        const bPairSeq = assignPairSequenceForWord(bWord, charsWithPair);
+        if (!bPairSeq) {
+          continue;
+        }
+        const key = `${bWord}|${aPairSeq.join(',')}|${bPairSeq.join(',')}`;
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        results.push({ aWord, bWord, aPairSeq, bPairSeq });
+      }
       return;
     }
 
@@ -255,13 +382,13 @@ function findMatchesForWord(aWord, slots, slotsByChar, pairCount, bSet, perWordC
 
     for (const idx of candidates) {
       const slot = slots[idx];
-      if (slot.used) {
+      const nextCount = (usedPairs.get(slot.pairIndex) || 0) + 1;
+      if (nextCount > (pairMaxMap.get(slot.pairIndex) || 0)) {
         continue;
       }
 
-      slot.used = true;
       seq.push(idx);
-      usedPairs.set(slot.pairIndex, (usedPairs.get(slot.pairIndex) || 0) + 1);
+      usedPairs.set(slot.pairIndex, nextCount);
 
       backtrack(pos + 1);
 
@@ -272,7 +399,6 @@ function findMatchesForWord(aWord, slots, slotsByChar, pairCount, bSet, perWordC
         usedPairs.set(slot.pairIndex, cnt);
       }
       seq.pop();
-      slot.used = false;
 
       if (results.length >= perWordCap) {
         return;
@@ -281,7 +407,7 @@ function findMatchesForWord(aWord, slots, slotsByChar, pairCount, bSet, perWordC
   }
 
   backtrack(0);
-  return results;
+  return { results, overflow };
 }
 
 function colorizedWord(word, pairSeq) {
@@ -298,6 +424,68 @@ function escapeHtml(s) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+function escapeCsvCell(s) {
+  return `"${String(s).replaceAll('"', '""')}"`;
+}
+
+function updateDownloadButtonState() {
+  downloadCsvBtn.disabled = state.lastResults.length === 0;
+}
+
+function setSearchProgress(active, ratio = 0, text = '検索中...') {
+  if (!active) {
+    searchProgressEl.classList.remove('active');
+    progressFillEl.style.width = '0%';
+    progressTextEl.textContent = '検索中...';
+    return;
+  }
+
+  const clamped = Math.max(0, Math.min(1, ratio));
+  searchProgressEl.classList.add('active');
+  progressFillEl.style.width = `${Math.round(clamped * 100)}%`;
+  progressTextEl.textContent = text;
+}
+
+function downloadCsv() {
+  if (state.lastResults.length === 0) {
+    return;
+  }
+
+  const header = [
+    '文字列１',
+    '文字列２',
+    '文字数',
+  ];
+  const lines = [header.map(escapeCsvCell).join(',')];
+
+  for (const r of state.lastResults) {
+    lines.push(
+      [
+        r.aWord,
+        r.bWord,
+        String(splitChars(r.aWord).length),
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+  const filename = `tokinaoshi_pickup_results_${stamp}.csv`;
+  const csv = `\uFEFF${lines.join('\n')}`;
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 function renderResults(results, truncated, sortOrder) {
@@ -322,9 +510,9 @@ function renderResults(results, truncated, sortOrder) {
     .map((r) => {
       return `
         <div class="result-item">
-          <span>${colorizedWord(r.aWord, r.pairSeq)}</span>
+          <span>${colorizedWord(r.aWord, r.aPairSeq)}</span>
           <span class="arrow">→</span>
-          <span>${colorizedWord(r.bWord, r.pairSeq)}</span>
+          <span>${colorizedWord(r.bWord, r.bPairSeq)}</span>
         </div>
       `;
     })
@@ -336,7 +524,12 @@ async function runSearch() {
     return;
   }
 
+  state.searchToken += 1;
+  const token = state.searchToken;
   searchBtn.disabled = true;
+  state.lastResults = [];
+  updateDownloadButtonState();
+  setSearchProgress(true, 0, '検索を準備中...');
   summaryEl.textContent = '';
   resultsEl.textContent = '';
 
@@ -346,7 +539,7 @@ async function runSearch() {
     const dictLb = selectedDictIds('dictLb');
 
     if (dictLa.length === 0 || dictLb.length === 0) {
-      throw new Error('La と Lb の辞書を1つ以上選択してください。');
+      throw new Error('文字列１と文字列２の辞書をそれぞれ1つ以上選択してください。');
     }
 
     const maxResultsRaw = Number(document.getElementById('maxResults').value);
@@ -355,8 +548,7 @@ async function runSearch() {
       : 5000;
 
     const sortOrder = document.getElementById('sortOrder').value;
-
-    statusEl.textContent = '検索中...';
+    const allowAnagram = document.getElementById('allowAnagram').checked;
 
     const slots = makeSlots(pairs);
     const slotsByChar = new Map();
@@ -368,29 +560,59 @@ async function runSearch() {
       slotsByChar.get(ch).push(i);
     }
 
-    const laCount = buildLaCount(slots);
+    const laCharSet = buildLaCharSet(slots);
     const minLen = pairs.length;
-    const maxLen = slots.length;
+    const hasUnlimitedPick = pairs.some((p) => !Number.isFinite(p.maxPick));
+    const maxLen = hasUnlimitedPick
+      ? Number.POSITIVE_INFINITY
+      : pairs.reduce((sum, p) => sum + p.maxPick, 0);
+    const pairMaxMap = new Map(pairs.map((p) => [p.pairIndex, p.maxPick]));
 
     const laWords = mergeWordList(dictLa);
-    const lbSet = mergeWordSet(dictLb);
+    const lbSet = allowAnagram ? null : mergeWordSet(dictLb);
+    const bAnagramIndex = allowAnagram ? buildAnagramIndex(dictLb) : null;
 
     const results = [];
     const resultSeen = new Set();
     let truncated = false;
+    let overflowedWordCount = 0;
+    const wordCount = laWords.length;
 
-    for (const aWord of laWords) {
+    for (let wi = 0; wi < wordCount; wi += 1) {
+      if (state.searchToken !== token) {
+        return;
+      }
+      if (wi % 200 === 0) {
+        const ratio = wordCount > 0 ? wi / wordCount : 0;
+        setSearchProgress(true, ratio, `検索中... ${wi}/${wordCount}`);
+        // UIフリーズを避けるため、定期的にイベントループへ制御を戻す。
+        // eslint-disable-next-line no-await-in-loop
+        await yieldToUi();
+      }
+
+      const aWord = laWords[wi];
       const chars = splitChars(aWord);
-      if (chars.length < minLen || chars.length > maxLen) {
+      if (chars.length < minLen || (Number.isFinite(maxLen) && chars.length > maxLen)) {
         continue;
       }
-      if (!canBuildByCount(chars, laCount)) {
+      if (!canBuildByChars(chars, laCharSet)) {
         continue;
       }
 
-      const matches = findMatchesForWord(aWord, slots, slotsByChar, pairs.length, lbSet, 120);
+      const { results: matches, overflow } = findMatchesForWord(aWord, slots, slotsByChar, {
+        pairCount: pairs.length,
+        pairMaxMap,
+        allowAnagram,
+        bSet: lbSet,
+        bAnagramIndex,
+        perWordCap: 120,
+        stepLimit: 70000,
+      });
+      if (overflow) {
+        overflowedWordCount += 1;
+      }
       for (const m of matches) {
-        const key = `${m.aWord}|${m.bWord}|${m.pairSeq.join(',')}`;
+        const key = `${m.aWord}|${m.bWord}|${m.aPairSeq.join(',')}|${m.bPairSeq.join(',')}`;
         if (resultSeen.has(key)) {
           continue;
         }
@@ -407,15 +629,24 @@ async function runSearch() {
       }
     }
 
+    setSearchProgress(true, 1, '検索完了');
     renderResults(results, truncated, sortOrder);
-    statusEl.textContent = '検索完了';
+    if (overflowedWordCount > 0) {
+      summaryEl.innerHTML += ` / 高負荷回避のため ${overflowedWordCount} 語は探索を早めに打ち切り`;
+    }
+    state.lastResults = results;
+    updateDownloadButtonState();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    statusEl.innerHTML = `<span class="note">${escapeHtml(msg)}</span>`;
-    summaryEl.textContent = '';
+    summaryEl.innerHTML = `<span class="note">${escapeHtml(msg)}</span>`;
     resultsEl.textContent = '';
+    state.lastResults = [];
+    updateDownloadButtonState();
   } finally {
-    searchBtn.disabled = false;
+    if (state.searchToken === token) {
+      searchBtn.disabled = false;
+      setSearchProgress(false);
+    }
   }
 }
 
@@ -425,7 +656,7 @@ function init() {
   addPairBtn.addEventListener('click', () => {
     syncPairsFromDom();
     if (state.pairs.length < MAX_PAIRS) {
-      state.pairs.push({ la: '', lb: '' });
+      state.pairs.push({ la: '', lb: '', maxPick: '' });
       buildPairs();
     }
   });
@@ -452,14 +683,15 @@ function init() {
   });
 
   searchBtn.addEventListener('click', runSearch);
+  downloadCsvBtn.addEventListener('click', downloadCsv);
 
   try {
     loadAllDictionariesFromEmbedded();
     state.ready = true;
-    statusEl.textContent = '辞書読み込み完了';
+    updateDownloadButtonState();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    statusEl.innerHTML = `<span class="note">辞書の読み込みに失敗しました。\n${escapeHtml(msg)}</span>`;
+    summaryEl.innerHTML = `<span class="note">辞書の読み込みに失敗しました。\n${escapeHtml(msg)}</span>`;
   }
 }
 
