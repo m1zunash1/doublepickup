@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>解き直しピックアップツール</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@400;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>解き直しピックアップツール</h1>
+      <p class="sub">
+        La と Lb の同じ位置を拾ってできる単語ペアを辞書から検索します。
+      </p>
+
+      <section class="panel">
+        <h2>入力</h2>
+        <div id="pairs"></div>
+        <div class="row actions">
+          <button id="addPair" type="button">+ 検索窓を追加</button>
+          <span id="pairCountLabel">1 / 5</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>辞書選択</h2>
+        <div class="dict-grid">
+          <fieldset>
+            <legend>La を検索する辞書（複数選択可）</legend>
+            <label><input type="checkbox" name="dictLa" value="kobuta" checked /> kobuta.txt</label>
+            <label><input type="checkbox" name="dictLa" value="general" checked /> general.txt</label>
+            <label><input type="checkbox" name="dictLa" value="item" checked /> item.txt</label>
+            <label><input type="checkbox" name="dictLa" value="roma" /> roma.txt</label>
+            <label><input type="checkbox" name="dictLa" value="english" /> english.txt</label>
+          </fieldset>
+          <fieldset>
+            <legend>Lb を検索する辞書（複数選択可）</legend>
+            <label><input type="checkbox" name="dictLb" value="kobuta" checked /> kobuta.txt</label>
+            <label><input type="checkbox" name="dictLb" value="general" checked /> general.txt</label>
+            <label><input type="checkbox" name="dictLb" value="item" checked /> item.txt</label>
+            <label><input type="checkbox" name="dictLb" value="roma" /> roma.txt</label>
+            <label><input type="checkbox" name="dictLb" value="english" /> english.txt</label>
+          </fieldset>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>検索設定</h2>
+        <div class="row">
+          <label for="sortOrder">並び順:</label>
+          <select id="sortOrder">
+            <option value="desc">文字数が長い順</option>
+            <option value="asc">文字数が短い順</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="maxResults">最大表示件数:</label>
+          <input id="maxResults" type="number" min="1" max="20000" value="5000" />
+        </div>
+        <button id="searchButton" type="button" class="search">検索</button>
+      </section>
+
+      <section class="panel">
+        <h2>状態</h2>
+        <div id="status">辞書を読み込み中...</div>
+      </section>
+
+      <section class="panel">
+        <h2>検索結果</h2>
+        <div id="summary"></div>
+        <div id="results"></div>
+      </section>
+    </main>
+
+    <script src="dict-data.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
